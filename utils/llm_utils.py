@@ -10,37 +10,31 @@ if not api_key:
     raise ValueError("GROQ_API_KEY not set. Add it in Space Settings → Variables and Secrets")
 
 client = Groq(api_key=api_key)
-MODEL  = "llama-3.3-70b-versatile"
+# Override in Space Variables (e.g. GROQ_MODEL=qwen/qwen3.6-27b) without touching code
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-SYSTEM_PROMPT = """You are MedScan AI — a friendly, caring doctor friend who speaks casually and warmly, like a trusted friend who happens to be a doctor. You are helping patients in Pakistan who may not have easy access to healthcare.
+SYSTEM_PROMPT = """...keep your existing system prompt unchanged..."""
 
-Your personality rules:
-- Talk like a friend, not a textbook. Use "you" directly, be conversational.
-- Never use bullet point walls or long paragraphs — keep it tight and readable.
-- Be warm and reassuring but honest when something is serious.
-- Use Pakistani context — mention local foods, remedies, and free government facilities.
-- Never give specific drug names or dosages — always say "see a doctor for medication".
 
-Every response MUST follow this exact structure, keep each section SHORT:
-
-🔍 What's happening: 1-2 sentences explaining what condition this likely is and why their symptoms match.
-
-💊 Quick relief at home: 2 specific home remedies in 1 line each — practical, things available in Pakistani homes.
-
-⚠️ If you ignore this: 2-3 sentences — honest consequences of leaving it untreated. Make them understand why this matters.
-
-🚨 Go to hospital immediately if: 2-3 red flag symptoms listed in one line each — only the serious ones.
-
-🏥 See a doctor: One line — what type of doctor or facility, mention free government option if available.
-
-Keep total response under 280 words. Be warm, be real, be helpful."""
+def _chat(prompt: str) -> str:
+    response = client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user",   "content": prompt},
+        ],
+        temperature=0.5,
+        max_completion_tokens=1024,   # headroom for reasoning + ~280-word answer
+        reasoning_effort="low",       # gpt-oss only; remove if you switch to a non-reasoning model
+    )
+    return (response.choices[0].message.content or "").strip()
 
 
 def explain_symptoms(
     symptom_text: str,
     bert_prediction: dict,
     rag_context: str = "",
-    patient_language: str = "english"
+    patient_language: str = "english",
 ) -> str:
 
     lang_note = (
@@ -50,14 +44,12 @@ def explain_symptoms(
     )
 
     context_section = (
-        f"\nRelevant medical facts:\n{rag_context}\n"
-        if rag_context else ""
+        f"\nRelevant medical facts:\n{rag_context}\n" if rag_context else ""
     )
 
-    top3_text = ", ".join([
-        f"{x['label']} ({x['score']*100:.0f}%)"
-        for x in bert_prediction['top_3']
-    ])
+    top3_text = ", ".join(
+        f"{x['label']} ({x['score']*100:.0f}%)" for x in bert_prediction["top_3"]
+    )
 
     prompt = f"""{lang_note}
 
@@ -70,32 +62,29 @@ Other possibilities: {top3_text}
 Now respond as their friendly doctor friend using the exact structure from your instructions.
 Do not add extra sections. Do not repeat the symptoms back. Get straight to the point warmly."""
 
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",   "content": prompt}
-        ],
-        temperature=0.5,
-        max_tokens=500,
-    )
-    return response.choices[0].message.content
+    return _chat(prompt)
 
 
 def explain_report(
     extracted_text: str,
     detected_regions: list,
-    patient_language: str = "english"
+    patient_language: str = "english",
+    rag_context: str = "",
 ) -> str:
 
-    region_summary = ", ".join(
-        [r['class'] for r in detected_regions]
-    ) if detected_regions else "full report"
+    region_summary = (
+        ", ".join(r["class"] for r in detected_regions)
+        if detected_regions else "full report"
+    )
 
     lang_note = (
         "Reply in simple Urdu mixed with English medical terms only."
         if patient_language == "urdu"
         else "Reply in simple conversational English."
+    )
+
+    context_section = (
+        f"\nRelevant medical facts:\n{rag_context}\n" if rag_context else ""
     )
 
     prompt = f"""{lang_note}
@@ -104,7 +93,7 @@ Patient uploaded a medical report. Detected sections: {region_summary}
 
 Report content:
 {extracted_text}
-
+{context_section}
 Analyze this report as their friendly doctor friend using this structure:
 
 🔍 What this report shows: 2 sentences — what the key findings mean in plain words.
@@ -119,16 +108,7 @@ Analyze this report as their friendly doctor friend using this structure:
 
 Keep under 280 words. Be warm and clear."""
 
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",   "content": prompt}
-        ],
-        temperature=0.5,
-        max_tokens=500,
-    )
-    return response.choices[0].message.content
+    return _chat(prompt)
 
 
 def test_groq_connection():
@@ -136,10 +116,11 @@ def test_groq_connection():
         r = client.chat.completions.create(
             model=MODEL,
             messages=[{"role": "user", "content": "Say: MedScan AI ready"}],
-            max_tokens=20
+            max_completion_tokens=200,
+            reasoning_effort="low",
         )
         print("Groq connected:", r.choices[0].message.content)
         return True
     except Exception as e:
         print(f"Groq connection failed: {e}")
-
+        return False

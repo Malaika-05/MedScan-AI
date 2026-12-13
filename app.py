@@ -79,10 +79,11 @@ def upload_report():
 
         # Step 4: LLM
         explanation = explain_report(
-            extracted_text=extracted_text,
-            detected_regions=detections,
-            patient_language=lang
-        )
+        extracted_text=extracted_text,
+        detected_regions=detections,
+        patient_language=lang,
+        rag_context=rag_context,
+)
 
         return jsonify({
             "success":        True,
